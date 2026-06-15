@@ -1,0 +1,190 @@
+# =============================================================================
+# BrainCloudSurfer Singularity / Apptainer Definition File
+#
+# Build from Docker Hub image (recommended):
+#   singularity build braincloudsurfer-0.1.0.sif docker://rdneuro/braincloudsurfer:0.1.0
+#
+# Build from this definition file:
+#   sudo singularity build braincloudsurfer-0.1.0.sif Singularity.def
+#   # or with Apptainer:
+#   apptainer build braincloudsurfer-0.1.0.sif Singularity.def
+#
+# Run (GPU):
+#   singularity run --nv braincloudsurfer-0.1.0.sif run -i /data/bids -o /data/deriv
+#
+# Run (CPU):
+#   singularity run braincloudsurfer-0.1.0.sif run -i /data/bids -o /data/deriv --device cpu
+#
+# Interactive shell:
+#   singularity shell --nv braincloudsurfer-0.1.0.sif
+#
+# Exec specific command:
+#   singularity exec --nv braincloudsurfer-0.1.0.sif bcs info
+# =============================================================================
+
+Bootstrap: docker
+From: nvidia/cuda:12.4.1-runtime-ubuntu24.04
+
+%labels
+    Author Rodrigo Debona
+    Maintainer rdneuro@github.com
+    Version 0.1.0
+    Description GPU-accelerated, contrast-agnostic neuroimaging pipeline using point clouds
+    URL https://github.com/rdneuro/braincloudsurfer
+    License MIT
+
+%help
+    BrainCloudSurfer v0.1.0
+    ========================
+    GPU-accelerated, contrast-agnostic neuroimaging pipeline using point clouds
+    and spectral geometry.
+
+    Works on any MRI contrast (T1, T2, FLAIR, STIR, PD) in ~2 minutes per subject.
+
+    Usage (GPU):
+        singularity run --nv braincloudsurfer-0.1.0.sif run \
+            -i /path/to/bids -o /path/to/output
+
+    Usage (CPU):
+        singularity run braincloudsurfer-0.1.0.sif run \
+            -i /path/to/bids -o /path/to/output --device cpu
+
+    Check dependencies:
+        singularity exec braincloudsurfer-0.1.0.sif bcs info
+
+    Full CLI help:
+        singularity run braincloudsurfer-0.1.0.sif run --help
+
+    Common flags:
+        -p, --participant-label     Process specific subjects
+        --contrast                  Force contrast type (auto|t1w|t2w|flair|...)
+        --atlas / --atlas-desc      Choose parcellation atlas
+        --no-subsegm                Skip nuclei-level subsegmentation
+        --no-gifti / --no-pcs       Suppress output formats
+        -j N                        Parallel subjects
+        --max-vram / --max-ram      Resource limits (GB)
+
+%environment
+    # Python virtual environment
+    export VIRTUAL_ENV="/opt/bcs-venv"
+    export PATH="/opt/bcs-venv/bin:$PATH"
+
+    # FreeSurfer minimal
+    export FREESURFER_HOME="/usr/local/freesurfer"
+    export PYTHONPATH="/opt/fs-python/packages:${PYTHONPATH}"
+
+    # Reproducibility
+    export PYTHONDONTWRITEBYTECODE=1
+    export PYTHONUNBUFFERED=1
+
+    # CUDA — let the host driver handle this via --nv
+    export CUDA_DEVICE_ORDER="PCI_BUS_ID"
+
+    # TemplateFlow home — writable location for atlas caching
+    # On HPC, bind-mount a shared cache: -B /scratch/templateflow:$TEMPLATEFLOW_HOME
+    export TEMPLATEFLOW_HOME="${HOME}/.cache/templateflow"
+
+%post
+    # =========================================================================
+    # System packages
+    # =========================================================================
+    apt-get update && apt-get install -y --no-install-recommends \
+        python3.12 python3.12-venv python3.12-dev python3-pip \
+        git wget curl ca-certificates \
+        gcc g++ gfortran \
+        libhdf5-dev libopenblas-dev \
+        libgomp1 libglu1-mesa libxi6 libxmu6 libxt6 \
+    && rm -rf /var/lib/apt/lists/*
+
+    # =========================================================================
+    # Python virtual environment
+    # =========================================================================
+    python3.12 -m venv /opt/bcs-venv
+    export PATH="/opt/bcs-venv/bin:$PATH"
+    export VIRTUAL_ENV="/opt/bcs-venv"
+
+    pip install --no-cache-dir --upgrade pip setuptools wheel
+
+    # PyTorch with CUDA 12.4
+    pip install --no-cache-dir \
+        torch==2.5.1 --index-url https://download.pytorch.org/whl/cu124
+
+    # Core dependencies
+    pip install --no-cache-dir \
+        numpy scipy nibabel nilearn templateflow \
+        scikit-image trimesh h5py rich psutil click pydantic
+
+    # Scientific / neuroimaging optional deps
+    pip install --no-cache-dir \
+        dipy antspyx lapy robust-laplacian open3d
+
+    # =========================================================================
+    # Install BrainCloudSurfer from GitHub (or local copy during build)
+    # =========================================================================
+    # Option A: From GitHub release (uncomment when published)
+    # pip install --no-cache-dir braincloudsurfer[full]
+
+    # Option B: From local source (copy into container during build)
+    # Requires: sudo singularity build --bind /path/to/braincloudsurfer:/src ...
+    if [ -d "/src/braincloudsurfer" ]; then
+        pip install --no-cache-dir /src/braincloudsurfer
+    else
+        # Option C: From GitHub main branch
+        pip install --no-cache-dir \
+            "git+https://github.com/rdneuro/braincloudsurfer.git@main"
+    fi
+
+    # =========================================================================
+    # FreeSurfer Synth* tools (standalone binaries, no full FS install)
+    # =========================================================================
+    mkdir -p /usr/local/freesurfer/bin /opt/fs-python/packages
+
+    # SynthStrip standalone
+    SYNTHSTRIP_VERSION="1.8"
+    wget -q -O /usr/local/bin/mri_synthstrip \
+        "https://surfer.nmr.mgh.harvard.edu/docs/synthstrip/synthstrip-docker" \
+        2>/dev/null || echo "SynthStrip download skipped (install manually if needed)"
+    chmod +x /usr/local/bin/mri_synthstrip 2>/dev/null || true
+
+    # SynthSeg is available via FreeSurfer's mri_synthseg or the Python package
+    # Install Python-accessible SynthSeg
+    pip install --no-cache-dir SynthSeg 2>/dev/null || \
+        echo "SynthSeg pip install failed — use FreeSurfer's mri_synthseg binary"
+
+    # =========================================================================
+    # Cleanup: remove build-only packages to shrink the image
+    # =========================================================================
+    apt-get purge -y gcc g++ gfortran python3.12-dev \
+        libhdf5-dev libopenblas-dev git wget
+    apt-get autoremove -y
+    apt-get clean
+    rm -rf /var/lib/apt/lists/* /tmp/* /root/.cache/pip
+
+    # =========================================================================
+    # Smoke test
+    # =========================================================================
+    /opt/bcs-venv/bin/bcs --version
+    /opt/bcs-venv/bin/python3.12 -c "import braincloudsurfer; print('OK:', braincloudsurfer.__version__)"
+
+%runscript
+    # Default: run the BCS CLI
+    exec bcs "$@"
+
+%test
+    # Basic sanity checks during build
+    bcs --version
+    python3.12 -c "
+import braincloudsurfer
+print(f'BrainCloudSurfer {braincloudsurfer.__version__}')
+
+# Check critical imports
+import numpy, scipy, nibabel, nilearn, h5py, trimesh
+print('Core imports OK')
+
+# Check torch
+try:
+    import torch
+    print(f'PyTorch {torch.__version__}, CUDA available: {torch.cuda.is_available()}')
+except ImportError:
+    print('PyTorch not available')
+"

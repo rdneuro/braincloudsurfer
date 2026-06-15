@@ -1,0 +1,3 @@
+[console_scripts]
+bcs = braincloudsurfer.cli:main
+braincloudsurfer = braincloudsurfer.cli:main

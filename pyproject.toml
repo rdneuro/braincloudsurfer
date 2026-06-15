@@ -1,0 +1,78 @@
+[build-system]
+requires = ["setuptools>=68.0", "setuptools-scm>=8.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "braincloudsurfer"
+version = "0.1.0"
+description = "GPU-accelerated, contrast-agnostic neuroimaging pipeline using point clouds"
+readme = "README.md"
+license = {text = "MIT"}
+requires-python = ">=3.10"
+authors = [
+    {name = "Rodrigo Debona", email = "rdneuro@github.com"},
+]
+keywords = [
+    "neuroimaging", "MRI", "point-cloud", "cortical-surface",
+    "GPU", "spectral-geometry", "brain-segmentation",
+]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Science/Research",
+    "Topic :: Scientific/Engineering :: Medical Science Apps.",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+]
+dependencies = [
+    "numpy>=1.24",
+    "scipy>=1.11",
+    "nibabel>=5.0",
+    "nilearn>=0.10",
+    "templateflow>=24.0",
+    "scikit-image>=0.21",
+    "trimesh>=4.0",
+    "h5py>=3.9",
+    "rich>=13.0",
+    "psutil>=5.9",
+    "click>=8.1",
+    "pydantic>=2.0",
+]
+
+[project.optional-dependencies]
+gpu = [
+    "torch>=2.1",
+    "dipy>=1.9",
+]
+full = [
+    "braincloudsurfer[gpu]",
+    "antspyx>=0.4",
+    "lapy>=1.0",
+    "robust-laplacian>=0.2",
+    "open3d>=0.18",
+    "pyvista>=0.43",
+]
+dev = [
+    "braincloudsurfer[full]",
+    "pytest>=7.0",
+    "pytest-cov",
+    "ruff>=0.3",
+]
+
+[project.scripts]
+braincloudsurfer = "braincloudsurfer.cli:main"
+bcs = "braincloudsurfer.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "N", "UP", "B", "SIM"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-v --tb=short"
